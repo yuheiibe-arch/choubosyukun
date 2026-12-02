@@ -1,8 +1,7 @@
 /**
  * ============================================================================
  * 02b_2_Merge_Consolidator.gs（マージ管理 3分割の2）
- * おまとめ行のうち一部枠のみ充足した際の「単枠／残存枠文案への自動再構成（既存担当者維持）」専用
- * （※新規おまとめ集約本体は 02a_2_Consolidate_Rows.gs に一本化済）
+ * おまとめ行のうち一部枠のみ充足した際の「単枠／残存枠文案への自動再構成（既存担当者＆枠別日給維持）」専用
  * ============================================================================
  */
 
@@ -61,6 +60,10 @@ function rebuildSurvivingSubsetRow_(origRow, survivingSlots, ctx) {
       holidaySet: holidaySet
     });
 
+    const finalConsultWage = (sl.storedConsultWage && sl.storedConsultWage > 0)
+      ? sl.storedConsultWage
+      : (wageRes.consultDailyWage || 0);
+
     const absParts = String(sl.absenceTime || "-").split("-");
     const entryParam = {
       rowIndex: i,
@@ -88,7 +91,7 @@ function rebuildSurvivingSubsetRow_(origRow, survivingSlots, ctx) {
       isMorningToNightExt: Boolean(wageRes.isMorningToNightExt),
       consultPm1DailyWage: wageRes.consultPm1DailyWage || 0,
       currentDailyWage: wageRes.currentDailyWage || 0,
-      consultDailyWage: wageRes.consultDailyWage || 0,
+      consultDailyWage: finalConsultWage,
       hasRequestAllow: (wageRes.requestAllowance || 0) > 0,
       isPublicRecruit: true
     };
@@ -109,7 +112,7 @@ function rebuildSurvivingSubsetRow_(origRow, survivingSlots, ctx) {
       consultShiftLabel: docRes.consultShiftLabel || (sl.d6ClinicKey + " " + sl.absenceTime),
       isSpecial: Boolean(wageRes.isSpecial),
       currentDailyWage: wageRes.currentDailyWage || "",
-      consultDailyWage: wageRes.consultDailyWage || "",
+      consultDailyWage: finalConsultWage || "",
       requestAllowance: wageRes.requestAllowance || "",
       memoPlan: memoPlan,
       slackBody: slackBody

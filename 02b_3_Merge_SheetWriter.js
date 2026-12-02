@@ -3,7 +3,7 @@
  * 02b_3_Merge_SheetWriter.gs（マージ管理 3分割の3）
  * ・確認済(チェックON)行の完全保護
  * ・未送信残存行の「同一プラン上書き禁止（既存行＆担当者を完全維持）」
- * ・別医師へプラン変更された場合も、既存の担当者名をP列＆送信文案へ自動引継
+ * ・滞留中の未送信行 × 新着行の「同一医師おまとめ自動統合（担当者・枠別日給引継）」連携
  * ============================================================================
  */
 
@@ -28,6 +28,9 @@ function parseRowSubSlotsWithDoctors_(row) {
   const cnt = Math.max(dList.length, cList.length, 1);
   const docSet = extractNormalizedDocSetFromRowCell_(row[8]);
   const staff = extractCleanStaffName_(row[15]);
+  const storedWages = typeof parseStoredSlotConsultWages_ === "function"
+    ? parseStoredSlotConsultWages_(row[13], cnt)
+    : [];
   const slots = [];
 
   for (let k = 0; k < cnt; k++) {
@@ -44,7 +47,8 @@ function parseRowSubSlotsWithDoctors_(row) {
       dept: row[6],
       idObj: makeSlotIdentityForMerge_(d, c, row[6], t),
       docSet: docSet,
-      staff: staff
+      staff: staff,
+      storedConsultWage: storedWages[k] || 0
     });
   }
   return slots;
@@ -74,7 +78,7 @@ function mergeAndWriteReviewSheetSmart_(params) {
     };
   });
 
-  const survivingItems = [];
+  let survivingItems = [];
   const protectedExistingSubSlots = [];
   const existingAssignedStaffList = [];
 
@@ -164,6 +168,7 @@ function mergeAndWriteReviewSheetSmart_(params) {
           d6Row: d6Check.d6Row,
           idObj: sl.idObj,
           docSet: sl.docSet,
+          storedConsultWage: sl.storedConsultWage || 0,
           isSpecial: detectSlotSpecialFromExistingRow_(safeRow, k, sl.slotCount, d6Check.d6Row)
         });
       }
@@ -235,6 +240,7 @@ function mergeAndWriteReviewSheetSmart_(params) {
             absenceTime: d6Check.d6Row ? d6Check.d6Row.absenceTime : sl.absenceTime,
             dept: newRow[6],
             d6Row: d6Check.d6Row,
+            storedConsultWage: sl.storedConsultWage || 0,
             isSpecial: detectSlotSpecialFromExistingRow_(newRow, sl.slotIndex, sl.slotCount, d6Check.d6Row)
           };
         });
@@ -273,6 +279,17 @@ function mergeAndWriteReviewSheetSmart_(params) {
       fontRow: null
     });
   });
+
+  // 3.5 ★滞留中の未チェック行 × 新着行に同一医師がいれば1行・1通のおまとめ文案へ自動統合（担当者＆枠別日給維持）
+  if (typeof consolidateSurvivingUncheckedRowsByDoctor_ === "function") {
+    survivingItems = consolidateSurvivingUncheckedRowsByDoctor_(survivingItems, {
+      d6Data: d6Data,
+      d3Data: d3Data,
+      wageSs: wageSs,
+      holidaySet: holidaySet,
+      todayYmd: todayYmd
+    });
+  }
 
   // 4. 日付順 ➔ 開始時間順 ➔ 拠点名順でソート
   survivingItems.sort(function(a, b) {
