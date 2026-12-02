@@ -2,8 +2,8 @@
  * ============================================================================
  * 02b_3_Merge_SheetWriter.gs（マージ管理 3分割の3）
  * ・確認済(チェックON)行の完全保護
- * ・未送信残存行の「同一プラン上書き禁止（既存行＆担当者を完全維持）」
- * ・滞留中の未送信行 × 新着行の「同一医師おまとめ自動統合（担当者・枠別日給引継）」連携
+ * ・未送信行のQ列ズレ（医師名・拠点不一致）および旧バックアップ行の自動自己修復搭載
+ * ・滞留中の未送信行 × 新着行の「同一医師おまとめ自動統合」連携
  * ============================================================================
  */
 
@@ -63,6 +63,42 @@ function hasAnyCommonDoctorInSets_(setA, setB) {
   return false;
 }
 
+/**
+ * 未チェック行に「Q列の行ズレ（別医師・別拠点の文案混入）」や「旧式のバックアップ移動表記」があるかを検知する
+ */
+function needsSelfHealingRebuildForUncheckedRow_(row) {
+  const draft = String(row[16] || "").trim();
+  const apType = String(row[7] || "").trim();
+  if (apType === "募集継続・ステイ" || apType === "ステイ") return false;
+
+  const isBackupRow =
+    apType === "バックアップ勤務依頼" ||
+    String(row[9] || "").includes("バックアップ") ||
+    String(row[21] || "").includes("バックアップ医師に勤務依頼");
+
+  if (isBackupRow) {
+    if (apType !== "バックアップ勤務依頼") return true;
+    if (!draft.includes("バックアップシフト勤務のご依頼")) return true;
+    if (String(row[17] || "").includes("【【")) return true;
+  }
+
+  const docLines = String(row[8] || "").split(/\r?\n/).map(function(s) { return s.replace(/先生$/g, "").trim(); }).filter(Boolean);
+  if (docLines.length === 1 && docLines[0] !== "該当候補なし" && docLines[0] !== "{医師名}") {
+    if (!draft) return true;
+    const firstLine = draft.split(/\r?\n/)[0].replace(/先生$/g, "").trim();
+    if (firstLine !== "{医師名}" && toStandardKanji_(firstLine) !== toStandardKanji_(docLines[0])) {
+      return true; // ★例：I列が小池卓也なのにQ列が宮本大輔先生になっている行ズレを検知！
+    }
+  }
+
+  const firstClinicBase = String(row[4] || "").split(/\r?\n/)[0].replace(/[\(（].*?[\)）]/g, "").trim();
+  if (draft && firstClinicBase && firstClinicBase !== "要確認" && !draft.includes(firstClinicBase)) {
+    return true; // ★例：E列が亀有なのにQ列が高田になっている行ズレを検知！
+  }
+
+  return false;
+}
+
 function mergeAndWriteReviewSheetSmart_(params) {
   const {
     revSheet, incomingRows, d6Data, d3Data, wageSs, holidaySet, staffList
@@ -70,7 +106,6 @@ function mergeAndWriteReviewSheetSmart_(params) {
 
   const todayYmd = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy/MM/dd");
 
-  // 1. 新着行の枠・対象医師一覧を事前解析
   const incomingParsedList = (incomingRows || []).map(function(r) {
     return {
       row: r,
@@ -87,7 +122,6 @@ function mergeAndWriteReviewSheetSmart_(params) {
   let rebuiltBundleCount = 0;
   let removedFilledOrReplacedCount = 0;
 
-  // 2. シート上の既存行を読み取って仕分け
   const lastRow = revSheet.getLastRow();
   if (lastRow >= 2) {
     const existingRange = revSheet.getRange(2, 1, lastRow - 1, 24);
@@ -127,7 +161,6 @@ function mergeAndWriteReviewSheetSmart_(params) {
         });
       }
 
-      // A) 確認済（チェックON）の行 ➔ 完全保護
       if (isChecked) {
         keptCheckedCount++;
         survivingItems.push({
@@ -142,7 +175,6 @@ function mergeAndWriteReviewSheetSmart_(params) {
         continue;
       }
 
-      // B) 未チェック（未送信）の行 ➔ 同一医師の再送は上書きせず既存行＆担当者を保護
       const survivingSubSlots = [];
       for (let k = 0; k < exSubSlots.length; k++) {
         const sl = exSubSlots[k];
@@ -178,7 +210,9 @@ function mergeAndWriteReviewSheetSmart_(params) {
         continue;
       }
 
-      if (survivingSubSlots.length === exSubSlots.length) {
+      const needsHealing = needsSelfHealingRebuildForUncheckedRow_(safeRow);
+
+      if (survivingSubSlots.length === exSubSlots.length && !needsHealing) {
         keptUncheckedCount++;
         survivingItems.push({
           row: safeRow,
@@ -190,11 +224,18 @@ function mergeAndWriteReviewSheetSmart_(params) {
           protectedExistingSubSlots.push({ idObj: sl.idObj, docSet: sl.docSet, isChecked: false });
         });
       } else {
+        // バックアップ行だった場合は種別を補正してから再構築する
+        if (String(safeRow[9] || "").includes("バックアップ") || String(safeRow[21] || "").includes("バックアップ医師に勤務依頼")) {
+          safeRow[7] = "バックアップ勤務依頼";
+        }
         const rebuiltRow = rebuildSurvivingSubsetRow_(safeRow, survivingSubSlots, {
           d3Data: d3Data,
           wageSs: wageSs,
           holidaySet: holidaySet
         });
+        if (needsHealing && survivingSubSlots.length === exSubSlots.length) {
+          rebuiltRow[21] = safeRow[21];
+        }
         rebuiltBundleCount++;
         survivingItems.push({
           row: rebuiltRow,
@@ -209,7 +250,6 @@ function mergeAndWriteReviewSheetSmart_(params) {
     }
   }
 
-  // 3. 新規到着行の差し込み（既存保護枠はスキップ ＆ プラン変更枠には既存の担当者名を自動引継）
   let addedNewCount = 0;
   incomingParsedList.forEach(function(inc) {
     const newRow = inc.row;
@@ -280,7 +320,6 @@ function mergeAndWriteReviewSheetSmart_(params) {
     });
   });
 
-  // 3.5 ★滞留中の未チェック行 × 新着行に同一医師がいれば1行・1通のおまとめ文案へ自動統合（担当者＆枠別日給維持）
   if (typeof consolidateSurvivingUncheckedRowsByDoctor_ === "function") {
     survivingItems = consolidateSurvivingUncheckedRowsByDoctor_(survivingItems, {
       d6Data: d6Data,
@@ -291,7 +330,6 @@ function mergeAndWriteReviewSheetSmart_(params) {
     });
   }
 
-  // 4. 日付順 ➔ 開始時間順 ➔ 拠点名順でソート
   survivingItems.sort(function(a, b) {
     const dA = normalizeDateStr_(String(a.row[3] || "").split(/\r?\n/)[0]);
     const dB = normalizeDateStr_(String(b.row[3] || "").split(/\r?\n/)[0]);
@@ -308,7 +346,6 @@ function mergeAndWriteReviewSheetSmart_(params) {
 
   const finalRows = survivingItems.map(function(it) { return it.row; });
 
-  // 5. シートへ書き込み ＆ チェックボックス・入力規則・確認済グレー背景の復元
   writeDataExactRows_(revSheet, finalRows, 24);
 
   if (finalRows.length > 0) {

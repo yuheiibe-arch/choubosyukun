@@ -1,7 +1,7 @@
 /**
  * ============================================================================
  * 04_Wage_Calculator.gs
- * （特別時給のカスタム加算幅［+2,000円〜+5,000円］＆「さらに加算」自動認識・15分刻み日給計算版）
+ * （特別時給のカスタム加算幅［+2,000円〜+5,000円］＆「さらに加算」自動認識・バックアップ勤務依頼対応・15分刻み日給計算版）
  * ============================================================================
  */
 
@@ -209,6 +209,9 @@ function calculateWagesAndAllowance_(params) {
   } = params;
 
   const isSpecial = Boolean(isSpecialFromMtg || isSpecialFromD6);
+  const isBackupApproach =
+    approachType === "バックアップ勤務依頼" ||
+    String(fromClinicName || "").includes("バックアップ");
 
   const effConsultStart = consultStart || currentStart || (absenceTime ? absenceTime.split("-")[0] : "");
   const effConsultEnd = consultEnd || currentEnd || (absenceTime ? absenceTime.split("-")[1] : "");
@@ -252,7 +255,7 @@ function calculateWagesAndAllowance_(params) {
   const dayCategory = getDayCategory_(dateStr, holidaySet);
 
   let fromRates = targetRates;
-  if (fromClinicName && fromClinicName !== clinicName && fromClinicName !== "ワクチン専任" && !fromClinicName.includes("バックアップ")) {
+  if (fromClinicName && fromClinicName !== clinicName && fromClinicName !== "ワクチン専任" && !isBackupApproach) {
     const fromFound = findClinicRateInTables_(wageSs, dateStr, fromClinicName, dept);
     if (fromFound && fromFound.rates) {
       fromRates = fromFound.rates;
@@ -263,7 +266,7 @@ function calculateWagesAndAllowance_(params) {
   const isTargetKita = cleanWageClinicKey_(clinicName) === "北葛西";
 
   let currentDailyWage = 0;
-  if (currentStart && currentEnd) {
+  if (!isBackupApproach && currentStart && currentEnd) {
     if (isCurrentVaccine) {
       const curMins = calcWorkingMinutesExcludeBreak_(currentStart, currentEnd);
       currentDailyWage = Math.round((curMins / 60) * VACCINE_DEDICATED_HOURLY_WAGE);
@@ -288,7 +291,7 @@ function calculateWagesAndAllowance_(params) {
   let consultDailyWage = 0;
   let consultPm1DailyWage = 0;
 
-  if (approachType === "個別アプローチ" || approachType === "バックアップ勤務依頼" || approachType === "募集継続・ステイ") {
+  if (approachType === "個別アプローチ" || isBackupApproach || approachType === "募集継続・ステイ") {
     const [absS, absE] = (absenceTime || "-").split("-");
     if (absS && absE) {
       consultDailyWage = calcIntervalWage_(
@@ -335,7 +338,7 @@ function calculateWagesAndAllowance_(params) {
   }
 
   let requestAllowance = 0;
-  if (approachType === "勤務地変更相談" && !alreadyHasAllowance && !(fromClinicName && fromClinicName.includes("バックアップ"))) {
+  if (approachType === "勤務地変更相談" && !alreadyHasAllowance && !isBackupApproach) {
     requestAllowance = 10000;
   }
 

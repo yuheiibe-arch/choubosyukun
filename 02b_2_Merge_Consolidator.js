@@ -1,13 +1,20 @@
 /**
  * ============================================================================
  * 02b_2_Merge_Consolidator.gs（マージ管理 3分割の2）
- * おまとめ行のうち一部枠のみ充足した際の「単枠／残存枠文案への自動再構成（既存担当者＆枠別日給維持）」専用
+ * おまとめ行の再構成・自己修復再生成（バックアップ勤務依頼＆二重カッコ防止対応版）
  * ============================================================================
  */
 
 function rebuildSurvivingSubsetRow_(origRow, survivingSlots, ctx) {
   const { d3Data, wageSs, holidaySet } = ctx;
-  const rawApproach = String(origRow[7] || "個別アプローチ").split("・")[0].trim() || "個別アプローチ";
+  const isBackupOrig =
+    String(origRow[7] || "").includes("バックアップ") ||
+    String(origRow[9] || "").includes("バックアップ") ||
+    String(origRow[21] || "").includes("バックアップ医師に勤務依頼");
+  const rawApproach = isBackupOrig
+    ? "バックアップ勤務依頼"
+    : (String(origRow[7] || "個別アプローチ").split("・")[0].trim() || "個別アプローチ");
+
   const rawDocText = String(origRow[8] || "").trim();
   const docLines = rawDocText.split(/\r?\n/).map(function(s) { return s.trim(); }).filter(Boolean);
   const singleDocName = (docLines.length === 1 && docLines[0] !== "該当候補なし")
@@ -30,7 +37,7 @@ function rebuildSurvivingSubsetRow_(origRow, survivingSlots, ctx) {
       sl.dateStr,
       baseClinic,
       slotDept,
-      "",
+      isBackupOrig ? "関東バックアップ" : "",
       sl.d6Row,
       d3Data,
       sl.absenceTime,
@@ -60,7 +67,7 @@ function rebuildSurvivingSubsetRow_(origRow, survivingSlots, ctx) {
       holidaySet: holidaySet
     });
 
-    const finalConsultWage = (sl.storedConsultWage && sl.storedConsultWage > 0)
+    const finalConsultWage = (!isBackupOrig && sl.storedConsultWage && sl.storedConsultWage > 0)
       ? sl.storedConsultWage
       : (wageRes.consultDailyWage || 0);
 
@@ -99,7 +106,9 @@ function rebuildSurvivingSubsetRow_(origRow, survivingSlots, ctx) {
 
     const mdShort = formatSlackDateHeader_(sl.dateStr);
     const targetDocLabel = rawDocText || "候補医師";
-    const memoPlan = buildNaturalWorkMemo_(effApproach, targetDocLabel, effFromClinic);
+    const memoPlan = typeof buildSafeWorkMemoForSlot_ === "function"
+      ? buildSafeWorkMemoForSlot_(effApproach, targetDocLabel, effFromClinic)
+      : buildNaturalWorkMemo_(effApproach, targetDocLabel, effFromClinic);
     const slackBody = "`" + mdShort + "`\n```\n【" + sl.d6ClinicKey + "】" + sl.absenceTime + (wageRes.isSpecial ? "【特別時給】" : "") + "\n・" + memoPlan + "\n```";
 
     slotRowDatas.push({
@@ -119,7 +128,6 @@ function rebuildSurvivingSubsetRow_(origRow, survivingSlots, ctx) {
     });
   }
 
-  // 1枠だけ残った場合 ➔ 単枠用の文案・表示に完全再構成（既存の担当者 staffName も完全維持）
   if (entries.length === 1) {
     const e0 = entries[0];
     const s0 = slotRowDatas[0];
@@ -158,7 +166,6 @@ function rebuildSurvivingSubsetRow_(origRow, survivingSlots, ctx) {
     ];
   }
 
-  // 2枠以上残った場合 ➔ 残存枠のみでのおまとめ文案に再構成（既存の担当者 staffName も完全維持）
   const uniqueDates = Array.from(new Set(entries.map(function(e) { return e.dateStr; })));
   const allMovers = entries.every(function(e) { return e.approachType === "勤務地変更相談"; });
   const allIndividuals = entries.every(function(e) { return e.approachType === "個別アプローチ"; });

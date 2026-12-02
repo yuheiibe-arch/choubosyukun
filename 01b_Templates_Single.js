@@ -1,9 +1,87 @@
 /**
  * ============================================================================
  * 01b_Templates_Single.gs（01系 3分割の2）
- * 単枠用の8章送信文案テンプレート（buildMessageTemplate_：常勤・非常勤／早出・延長・移動・個別）
+ * 単枠用の送信文案テンプレート（バックアップ勤務依頼・常勤・非常勤／早出・延長・移動・個別）
  * ============================================================================
  */
+
+var BACKUP_ADDON_HOURLY_YEN_ = 2000;
+
+function buildBackupShiftMessageTemplate_(params) {
+  const {
+    isFullTime, doctorName, staffName, dateObj, isTomorrow,
+    clinicName, absenceStart, absenceEnd, consultStart, consultEnd,
+    consultDailyWage, backupAddonYen
+  } = params;
+
+  const docHonorific = `${doctorName || "{医師名}"}先生`;
+  const staffLabel = extractCleanStaffName_(staffName) || "{担当者名}";
+  const days = ["日", "月", "火", "水", "木", "金", "土"];
+  const ymdSpaced = (dateObj && !isNaN(dateObj.getTime()))
+    ? `${dateObj.getFullYear()}年${dateObj.getMonth() + 1}月${dateObj.getDate()}日 (${days[dateObj.getDay()]})`
+    : "{YYYY年M月D日 (曜)}";
+
+  const reqStart = consultStart || absenceStart || "{開始}";
+  const reqEnd = consultEnd || absenceEnd || "{終了}";
+  const workMins = calcWorkingMinutesExcludeBreak_(reqStart, reqEnd);
+  const hoursLabel = workMins > 0
+    ? (workMins % 60 === 0
+        ? `${workMins / 60}時間`
+        : `${Math.floor(workMins / 60)}時間${workMins % 60}分`)
+    : "{時間}";
+
+  const baseWageNum = Number(consultDailyWage || 0);
+  const addonNum = typeof backupAddonYen === "number"
+    ? backupAddonYen
+    : Math.round((workMins / 60) * BACKUP_ADDON_HOURLY_YEN_);
+  const totalWageNum = baseWageNum + addonNum;
+
+  const todayYmd = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy/MM/dd");
+  const targetYmd = (dateObj && !isNaN(dateObj.getTime()))
+    ? Utilities.formatDate(dateObj, "Asia/Tokyo", "yyyy/MM/dd")
+    : "";
+  const closingDayWord = (targetYmd && targetYmd === todayYmd)
+    ? "本日"
+    : (isTomorrow ? "明日" : "当日");
+
+  const scheduleBlock = [
+    "---------------------------------",
+    `・${ymdSpaced}`,
+    `【${clinicName}】${reqStart}～${reqEnd}`
+  ];
+
+  if (!isFullTime && baseWageNum > 0) {
+    scheduleBlock.push(`日給：${formatComma_(baseWageNum)}円＋バックアップ加算${formatComma_(addonNum)}円（${hoursLabel}）`);
+    scheduleBlock.push(`合計：${formatComma_(totalWageNum)}円`);
+  }
+  scheduleBlock.push("---------------------------------");
+
+  return [
+    docHonorific,
+    "",
+    "＜＊重要＊ご確認とご返信のお願い＞",
+    "",
+    "いつも大変お世話になっております。",
+    `ドクターサポート事務局の${staffLabel}でございます。`,
+    "",
+    "【重要】バックアップシフト勤務のご依頼",
+    "",
+    `${ymdSpaced}のバックアップ勤務につきまして、ご連絡いたしました。`,
+    "急なご連絡となり大変恐縮ではございますが、下記のご勤務をお願い申し上げます。",
+    "",
+    ...scheduleBlock,
+    "",
+    "※ご勤務地のご変更などが発生する可能性もございます。",
+    "※ご変更となった場合、最終的な勤務地での時給が採用となりますのでご了承くださいませ。",
+    "",
+    "このあとドクターサイト上でも更新させていただきます。",
+    "内容をご確認いただけましたら、確認された旨のご返信をお願いいたします。",
+    "",
+    `${closingDayWord}のご勤務につきましても、何卒よろしくお願いいたします。`,
+    "",
+    `ドクターサポート事務局\u3000${staffLabel}`
+  ].join("\n");
+}
 
 function buildMessageTemplate_(params) {
   const {
@@ -15,6 +93,15 @@ function buildMessageTemplate_(params) {
     currentDailyWage, consultDailyWage, hasRequestAllow, isPublicRecruit,
     multiTargets
   } = params;
+
+  // ★バックアップシフト勤務依頼の場合は専用テンプレートで出力
+  const isBackupRequest =
+    approachType === "バックアップ勤務依頼" ||
+    String(fromClinicName || "").includes("バックアップ") ||
+    String(currentClinicLabel || "").includes("バックアップ");
+  if (isBackupRequest) {
+    return buildBackupShiftMessageTemplate_(params);
+  }
 
   const docHonorific = `${doctorName || "{医師名}"}先生`;
   const staffLabel = extractCleanStaffName_(staffName) || "{担当者名}";
